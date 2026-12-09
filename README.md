@@ -8,7 +8,7 @@ This is the companion project for the blog post: [Testing Against a Real Server 
 
 This project demonstrates:
 
-- Integration test base class with in-memory SQLite
+- Integration test base class that gives each test its own Postgres database
 - Real HTTP client for making requests against the test server
 - Random port binding to avoid conflicts
 - CRUD endpoint tests with database verification
@@ -19,9 +19,14 @@ This project demonstrates:
 
 ## Running Tests
 
+The tests need a Postgres server. Start one with Docker, then point `DATABASE_URL` at it:
+
 ```bash
-swift test
+docker run -d --name landmarks-test-db -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres swift test
 ```
+
+Each test creates its own database on that server and drops it when the test finishes. If `DATABASE_URL` is not set, the tests are skipped.
 
 ## Part of the Landmarks Series
 

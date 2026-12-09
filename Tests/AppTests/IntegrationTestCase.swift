@@ -1,7 +1,7 @@
 import XCTest
 import Vapor
 import Fluent
-import FluentSQLiteDriver
+import FluentPostgresDriver
 @testable import App
 
 class IntegrationTestCase: XCTestCase {
@@ -9,11 +9,24 @@ class IntegrationTestCase: XCTestCase {
     var port: Int!
     var baseURL: URL { URL(string: "http://localhost:\(port!)")! }
 
+    private var serverURL: String!
+    private var databaseName: String!
+
     override func setUp() async throws {
+        guard let serverURL = Environment.get("DATABASE_URL") else {
+            throw XCTSkip("Set DATABASE_URL to a Postgres server to run the integration tests.")
+        }
+        self.serverURL = serverURL
+
+        // Give each test its own empty database
+        databaseName = "test_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        try await ScratchDatabase.create(databaseName, serverURL: serverURL)
+
         app = try await Application.make(.testing)
 
-        // Use in-memory SQLite for test isolation
-        app.databases.use(.sqlite(.memory), as: .sqlite)
+        var configuration = try SQLPostgresConfiguration(url: serverURL)
+        configuration.coreConfiguration.database = databaseName
+        app.databases.use(.postgres(configuration: configuration), as: .psql)
 
         // Clear default error middleware and use our custom one
         app.middleware = .init()
@@ -23,9 +36,11 @@ class IntegrationTestCase: XCTestCase {
         app.migrations.add(CreateLandmark())
         try await app.autoMigrate()
 
-        // Bind to a random available port
-        app.http.server.configuration.port = 0
-        try await app.startup()
+        try routes(app)
+
+        // Start the HTTP server on a random available port. Do not call
+        // app.startup(): it reads the test runner's arguments as a command.
+        try await app.server.start(address: .hostname("127.0.0.1", port: 0))
 
         // Capture the actual port assigned by the OS
         port = app.http.server.shared.localAddress?.port
@@ -34,7 +49,11 @@ class IntegrationTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
-        try await app.asyncShutdown()
+        await app?.server.shutdown()
+        try await app?.asyncShutdown()
+        if let databaseName {
+            try await ScratchDatabase.drop(databaseName, serverURL: serverURL)
+        }
         try await super.tearDown()
     }
 }
